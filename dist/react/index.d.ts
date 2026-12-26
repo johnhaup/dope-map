@@ -18,7 +18,6 @@ declare class DopeMap<V, K = DopeKey> {
     private findRef;
     set(k: K, v: V): this;
     get(k: K): V | undefined;
-    private getRef;
     has(k: K): boolean;
     delete(k: K): boolean;
     get size(): number;

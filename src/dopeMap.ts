@@ -6,16 +6,14 @@ import { HashedKey, HashFunction, DopeMapConfig, DopeKey } from "./types.js";
 // and no extra pointer hop, keeping them at native Map speed. A user value can
 // never be an Entry, so `instanceof` tells the two apart.
 class Entry<K, V> {
-  d = false; // dead: removed or cleared, so cached refs to it are stale
   constructor(public k: K, public v: V, public h: HashedKey) {}
 }
 
 export class DopeMap<V, K = DopeKey> {
   // hash -> V (primitive keys) or Entry (everything else). Owns order.
   private dopeMap: Map<HashedKey, V | Entry<K, V>>;
-  // object reference -> entry: a key seen before costs one lookup, no rehash.
-  // Shared between structurally equal references; stale ones are detected by
-  // Entry.d and dropped lazily.
+  // Index only the current key of each entry. Equal lookup keys belong to
+  // the caller and must not accumulate here for the lifetime of the map.
   private refs: Map<K, Entry<K, V>>;
   // True once any Entry exists. Until then primitive keys skip the Entry
   // check entirely. After, a primitive equal to some key's hash must resolve
@@ -50,18 +48,10 @@ export class DopeMap<V, K = DopeKey> {
 
   // Live entry for a non-primitive key, or undefined.
   private findRef(key: K): Entry<K, V> | undefined {
-    let entry = this.refs.get(key);
-    if (entry !== undefined) {
-      if (!entry.d) return entry;
-      this.refs.delete(key);
-    }
+    const entry = this.refs.get(key);
+    if (entry !== undefined) return entry;
     const found = this.dopeMap.get(this.hashFunction(key));
-    if (found instanceof Entry) {
-      entry = found;
-      this.refs.set(key, entry);
-      return entry;
-    }
-    return undefined;
+    return found instanceof Entry ? found : undefined;
   }
 
   set(k: K, v: V) {
@@ -79,8 +69,7 @@ export class DopeMap<V, K = DopeKey> {
     }
 
     const entry = this.refs.get(k);
-    if (entry !== undefined && !entry.d) {
-      entry.k = k;
+    if (entry !== undefined) {
       entry.v = v;
       return this;
     }
@@ -88,6 +77,7 @@ export class DopeMap<V, K = DopeKey> {
     const h = this.hashFunction(k);
     const found = this.dopeMap.get(h);
     if (found instanceof Entry) {
+      this.refs.delete(found.k);
       found.k = k;
       found.v = v;
       this.refs.set(k, found);
@@ -106,12 +96,6 @@ export class DopeMap<V, K = DopeKey> {
       const x = this.dopeMap.get(k as HashedKey);
       return (this.mixed && x instanceof Entry ? x.v : x) as V | undefined;
     }
-    return this.getRef(k);
-  }
-
-  private getRef(k: K): V | undefined {
-    const e = this.refs.get(k);
-    if (e !== undefined && !e.d) return e.v;
     return this.findRef(k)?.v;
   }
 
@@ -120,8 +104,6 @@ export class DopeMap<V, K = DopeKey> {
     if (t === "string" || t === "number") {
       return this.dopeMap.has(k as HashedKey);
     }
-    const e = this.refs.get(k);
-    if (e !== undefined && !e.d) return true;
     return this.findRef(k) !== undefined;
   }
 
@@ -130,14 +112,13 @@ export class DopeMap<V, K = DopeKey> {
     if (t === "string" || t === "number") {
       if (this.mixed) {
         const x = this.dopeMap.get(k as HashedKey);
-        if (x instanceof Entry) x.d = true;
+        if (x instanceof Entry) this.refs.delete(x.k);
       }
       return this.dopeMap.delete(k as HashedKey);
     }
     const entry = this.findRef(k);
     if (entry === undefined) return false;
-    entry.d = true;
-    this.refs.delete(k);
+    this.refs.delete(entry.k);
     return this.dopeMap.delete(entry.h);
   }
 
@@ -146,9 +127,6 @@ export class DopeMap<V, K = DopeKey> {
   }
 
   clear() {
-    for (const x of this.dopeMap.values()) {
-      if (x instanceof Entry) x.d = true;
-    }
     this.refs.clear();
     this.mixed = false;
     return this.dopeMap.clear();

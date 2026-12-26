@@ -19,6 +19,27 @@ function getHeapUsed() {
 }
 
 describe("DopeMap garbage collection", () => {
+  it("releases lookup keys, replaced keys and deleted values with a live map", async () => {
+    const map = new DopeMap<object>();
+    function exercise() {
+      const original = { id: 1 };
+      const lookup = { id: 1 };
+      const value = { data: "deleted" };
+      map.set(original, {});
+      map.get(lookup);
+      map.set({ id: 1 }, {});
+      map.set({ id: 2 }, value);
+      map.delete({ id: 2 });
+      return [original, lookup, value].map((item) => new WeakRef(item));
+    }
+    const refs = exercise();
+    // WeakRef keeps its target alive until the end of the current turn.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    global.gc!();
+    expect(refs.map((ref) => ref.deref())).toEqual([undefined, undefined, undefined]);
+    expect(map.getKeys()).toEqual([{ id: 1 }]);
+  });
+
   it("retains references while stored (no premature GC)", () => {
     const map = new DopeMap<object>();
 

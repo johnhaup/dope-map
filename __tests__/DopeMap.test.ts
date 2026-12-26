@@ -173,6 +173,16 @@ describe.each([
 });
 
 describe("reference cache", () => {
+  it("removes the indexed object when deleting by its primitive hash", () => {
+    const m = new DopeMap<number>(null, { hashFunction: () => "key" });
+    const key = { id: 1 };
+    m.set(key, 1);
+    expect(m.delete("key")).toBe(true);
+    expect(m.has(key)).toBe(false);
+    m.set(key, 2);
+    expect(m.getEntries()).toEqual([[key, 2]]);
+  });
+
   it("does not serve a deleted entry through a cached reference", () => {
     const m = new DopeMap<string>();
     const a = { id: 1 };
